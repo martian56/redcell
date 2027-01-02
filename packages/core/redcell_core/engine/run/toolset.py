@@ -147,8 +147,11 @@ class ToolsetMixin:
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
-        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20],
-                    "timed_out": h["timed_out"]} for h in hosts[:20]]
+        ports_shown = [h["ports"][:20] + [p for p in h["ports"][20:] if "scripts" in p] for h in hosts]
+        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": ports,
+                    "timed_out": h["timed_out"], **({"scripts": h["scripts"]} if "scripts" in h else {})}
+                   for i, (h, ports) in enumerate(zip(hosts, ports_shown, strict=True))
+                   if i < 20 or "scripts" in h or any("scripts" in p for p in ports)]
         result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
         if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
             more = len(timed_out) - 20
@@ -215,10 +218,7 @@ class ToolsetMixin:
         modules = msf.parse_msf_search(getattr(res, "output", "") or "")
         return {"ok": True, "count": len(modules), "modules": modules[:40]}
 
-    async def _run_msf_run(self, args: dict[str, Any]) -> dict[str, Any]:
-        module = str(args.get("module", "")).strip()
-        if not msf.valid_module(module):
-            return {"error": "invalid module path"}
+    async def _msf_target_block(self, args: dict[str, Any]) -> dict[str, Any] | None:
         options = args.get("options") if isinstance(args.get("options"), dict) else {}
         rhosts = options.get("RHOSTS") or options.get("RHOST") or options.get("rhosts")
         if rhosts:
@@ -227,8 +227,15 @@ class ToolsetMixin:
                     return blocked
         hosts = [str(v) for k, v in options.items()
                  if "HOST" in str(k).upper() and str(k).upper() not in _OWN_HOST_OPTIONS]
-        if (blocked := await self._exclusion_block(" ".join(hosts))):
+        return await self._exclusion_block(" ".join(hosts))
+
+    async def _run_msf_run(self, args: dict[str, Any]) -> dict[str, Any]:
+        module = str(args.get("module", "")).strip()
+        if not msf.valid_module(module):
+            return {"error": "invalid module path"}
+        if (blocked := await self._msf_target_block(args)):
             return blocked
+        options = args.get("options") if isinstance(args.get("options"), dict) else {}
         listener_port = _as_int(args.get("listener_port"))
         use_listener = bool(args.get("use_listener")) or listener_port is not None
         if not use_listener:

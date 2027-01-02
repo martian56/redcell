@@ -24,10 +24,14 @@ def checkout(tmp_path):
     return tmp_path
 
 
-def _run(checkout: Path) -> str:
+def _start(checkout: Path) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PATH": f"{checkout / 'bin'}{os.pathsep}{os.environ['PATH']}"}
-    out = subprocess.run(["bash", str(checkout / "scripts/dev.sh")], stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, timeout=30, env=env)
+    return subprocess.run(["bash", str(checkout / "scripts/dev.sh")], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, timeout=30, env=env)
+
+
+def _run(checkout: Path) -> str:
+    out = _start(checkout)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -47,3 +51,12 @@ def test_dev_script_keeps_an_existing_web_env_and_says_when_it_is_demo_data(chec
     out = _run(checkout)
     assert web_env.read_text() == f"{line}\n"
     assert ("shows demo data" in out) is warned
+
+
+def test_dev_script_stops_and_shows_the_error_when_the_seed_fails(checkout):
+    (checkout / "bin/uv").write_text(
+        '#!/bin/sh\nif [ "$*" = "run rc seed" ]; then echo "storage is down" >&2; exit 3; fi\n')
+    out = _start(checkout)
+    assert out.returncode == 3
+    assert "storage is down" in out.stderr
+    assert "starting api" not in out.stdout

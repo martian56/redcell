@@ -1,6 +1,6 @@
 import { useUI } from '@/store/ui';
 import { useLoot } from '@/features/hooks';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -106,7 +106,7 @@ export function LootPanel() {
                 )}
               </td>
               <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Source">{l.source}</td>
-              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(l.ts).toLocaleString()}>{timeAgo(l.ts)}</td>
+              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(l.ts).toLocaleString()}><TimeAgo iso={l.ts} /></td>
             </tr>
           ))}
         </tbody>
