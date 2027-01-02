@@ -53,6 +53,25 @@ beforeEach(() => {
 });
 
 describe('InterceptionPanel add rule form', () => {
+  it('disables Add rule until the pattern has non-space text', async () => {
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <InterceptionPanel />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Rules' }));
+
+    expect(addButton()).toBeDisabled();
+    await user.type(patternInput(), '   ');
+    expect(addButton()).toBeDisabled();
+    await user.type(patternInput(), 'nmap');
+    expect(addButton()).toBeEnabled();
+  });
+
   it('keeps the text and shows the reason when the server refuses the rule', async () => {
     h.api.interceptions.createRule.mockRejectedValue(Object.assign(new Error('404'), { detail: 'session not found' }));
     await submitRule();
