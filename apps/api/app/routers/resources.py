@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
@@ -107,6 +106,7 @@ from redcell_core.schemas import (
 from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
 from redcell_core.signing import signed
+from redcell_core.skills import skill_slug
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -144,23 +144,45 @@ async def _operator_waits(s: AsyncSession, run_ids: list[str]) -> dict[str, Oper
     return out
 
 
-async def _session_schema(s: AsyncSession, row, activity: dict[str, str] | None = None) -> Session:
-    sch = Session.model_validate(row)
+async def _session_schemas(
+    s: AsyncSession, rows: list[SessionRow], activity: dict[str, str] | None = None
+) -> list[Session]:
+    if not rows:
+        return []
+    sids = list(dict.fromkeys(row.id for row in rows))
     if activity is None:
-        activity = await sessions_repo.last_activity(s, [row.id])
-    sch.last_active_at = activity.get(row.id) or row.created_at
-    sch.findings_count = await sessions_repo.findings_count(s, row.id)
-    sch.severity_counts = await sessions_repo.severity_counts(s, row.id)
-    attached = await session_servers_repo.list_for_session(s, row.id)
-    sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
-    sch.run_status = await runs_repo.latest_status(s, row.id)
-    live = [r.id for r in await runs_repo.live_for_session(s, row.id) if r.status in _WAITING_STATUSES]
-    waits = await _operator_waits(s, live)
-    waiting = row.active_run_id if row.active_run_id in waits else next(iter(waits), None)
-    if waiting is not None:
-        sch.waiting_run_id = waiting
-        sch.waiting_for_operator = waits[waiting]
-    return sch
+        activity = await sessions_repo.last_activity(s, sids)
+    totals, severities = await sessions_repo.open_finding_counts(s, sids)
+    servers = await session_servers_repo.list_for_sessions(s, sids)
+    statuses = await runs_repo.latest_statuses(s, sids)
+    live_by_session = await runs_repo.live_ids_for_sessions(s, sids)
+    all_live = list(dict.fromkeys(rid for sid in sids for rid in live_by_session.get(sid, ())))
+    waits = await _operator_waits(s, all_live)
+    out: list[Session] = []
+    for row in rows:
+        sch = Session.model_validate(row)
+        sch.last_active_at = activity.get(row.id) or row.created_at
+        sch.findings_count = totals.get(row.id, 0)
+        sch.severity_counts = (
+            dict(severities[row.id]) if row.id in severities else dict.fromkeys(sessions_repo.SEVERITIES, 0)
+        )
+        sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in servers.get(row.id, ())]
+        sch.run_status = statuses.get(row.id)
+        live = live_by_session.get(row.id, ())
+        waiting = (
+            row.active_run_id
+            if row.active_run_id in live and row.active_run_id in waits
+            else next((rid for rid in live if rid in waits), None)
+        )
+        if waiting is not None:
+            sch.waiting_run_id = waiting
+            sch.waiting_for_operator = waits[waiting]
+        out.append(sch)
+    return out
+
+
+async def _session_schema(s: AsyncSession, row, activity: dict[str, str] | None = None) -> Session:
+    return (await _session_schemas(s, [row], activity=activity))[0]
 
 
 def _listener_schema(row) -> Listener:
@@ -202,8 +224,7 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
 async def list_sessions(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
                         status: str | None = Query(None), kind: str | None = Query(None)) -> list[Session]:
     rows = await sessions_repo.list_all(s, status=status, kind=kind, q=p.q, limit=p.limit, offset=p.offset)
-    activity = await sessions_repo.last_activity(s, [r.id for r in rows])
-    return [await _session_schema(s, r, activity) for r in rows]
+    return await _session_schemas(s, rows)
 
 
 @router.get("/sessions/{sid}", response_model=Session)
@@ -235,11 +256,15 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         await _check_server(s, body.server_id)
     for sv in body.servers:
         await _check_server(s, sv.server_id)
+        if sv.role not in session_servers_repo.VALID_ROLES:
+            raise HTTPException(422, f"invalid server role: {sv.role}")
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]
     if problem := draft.exclusion_problem(exclusions):
         raise HTTPException(422, problem)
+    if body.noise_profile not in draft.NOISE:
+        raise HTTPException(422, f"noise_profile must be one of {', '.join(draft.NOISE)}.")
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
@@ -249,7 +274,7 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
         "vpn_profile_id": body.vpn_profile_id or None,
         "provider": body.provider, "model": body.model,
-        "interception_mode": body.interception_mode,
+        "interception_mode": body.interception_mode, "noise_profile": body.noise_profile,
     })
     if body.server_id:
         await session_servers_repo.attach(s, row.id, body.server_id, "execution")
@@ -1075,10 +1100,6 @@ async def run_decisions(rid: str, s: AsyncSession = Depends(db),
     return [Decision.model_validate(d) for d in rows]
 
 
-def _playbook_slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-
-
 async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) -> list[str]:
     """Canonical names of the playbooks attached to a message, or a 422 naming the first that
     is unknown, turned off, or not meant for this session's kind."""
@@ -1088,7 +1109,7 @@ async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) 
     kind = (session.kind if session is not None else None) or "general"
     available = {}
     for skill in await skills_repo.effective(s):
-        available.setdefault(_playbook_slug(skill.name), skill)
+        available.setdefault(skill_slug(skill.name), skill)
         available[skill.name.lower()] = skill
     names: list[str] = []
     for raw in requested:

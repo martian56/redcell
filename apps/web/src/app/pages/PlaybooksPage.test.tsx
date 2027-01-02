@@ -96,6 +96,16 @@ describe('PlaybooksPage', () => {
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Playbook turned off', 'success'));
   });
 
+  it.each([
+    ['the reason the server gives', { status: 409, detail: 'Turn on the web-kit plugin to use this playbook.' }, 'Turn on the web-kit plugin to use this playbook.'],
+    ['a general message without a reason', { status: 500 }, 'Could not change the playbook'],
+  ])('shows %s when a playbook cannot be turned on', async (_, error, message) => {
+    h.api.skills.setEnabled.mockRejectedValueOnce(Object.assign(new Error('refused'), error));
+    renderPage();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Passive OSINT' }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith(message, 'error'));
+  });
+
   const openEditor = async (row: string) => {
     renderPage();
     await screen.findByText(row, { selector: '.nn' });
