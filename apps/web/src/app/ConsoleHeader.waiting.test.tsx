@@ -172,6 +172,37 @@ describe('ConsoleHeader waiting for the operator', () => {
     expect(document.title).toBe('REDCELL');
   });
 
+  it('shows the session name in the tab title and reverts after waiting clears', () => {
+    h.state.runs = h.make(false);
+    const { rerender, unmount } = renderHeader();
+    expect(document.title).toBe('Acme - REDCELL');
+
+    h.state.runs = h.make('approval');
+    rerender(
+      <MemoryRouter initialEntries={['/sessions/ses-1?run=run-2']}>
+        <ConsoleHeader sessionId="ses-1" />
+        <Routes>
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(document.title).toBe('Waiting for approval - REDCELL');
+
+    h.state.runs = h.make(false);
+    rerender(
+      <MemoryRouter initialEntries={['/sessions/ses-1?run=run-2']}>
+        <ConsoleHeader sessionId="ses-1" />
+        <Routes>
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(document.title).toBe('Acme - REDCELL');
+
+    unmount();
+    expect(document.title).toBe('REDCELL');
+  });
+
   it('opens the approval in a popped-out Chat window', () => {
     h.state.runs = h.make('approval');
     useWorkspace.setState({ popped: { chat: { sessionId: 'ses-1' } } as never });

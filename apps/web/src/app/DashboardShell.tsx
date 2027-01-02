@@ -123,6 +123,11 @@ export function DashboardShell() {
   const [title, sub] = TITLES[pathname] ?? fallbackTitle;
   const showNew = pathname === '/overview' || pathname === '/sessions';
 
+  useEffect(() => {
+    if (consoleId) return;
+    document.title = title === 'REDCELL' ? 'REDCELL' : `${title} - REDCELL`;
+  }, [consoleId, title]);
+
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}`}>
       <aside className="side" inert={collapsed}>

@@ -99,3 +99,18 @@ it('names the New session button on a phone', async () => {
     style.remove();
   }
 });
+
+it('updates document.title as routes change', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/findings']}>
+        <DashboardShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(document.title).toBe('Findings - REDCELL');
+
+  fireEvent.click(within(screen.getByRole('complementary')).getByRole('link', { name: 'Sessions' }));
+  expect(document.title).toBe('Sessions - REDCELL');
+});
