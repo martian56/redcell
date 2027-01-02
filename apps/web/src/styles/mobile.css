@@ -358,21 +358,21 @@
   padding-top: var(--rc-safe-top);
 }
 :where(.rc-phone) .iconbtn {
-  width: 38px;
-  height: 38px;
+  width: var(--rc-tap-min);
+  height: var(--rc-tap-min);
 }
 :where(.rc-phone) .tiletb-btn {
   width: var(--rc-tap-min);
   height: var(--rc-tap-min);
 }
 :where(.rc-phone) .btn {
-  min-height: 38px;
+  min-height: var(--rc-tap-min);
 }
 :where(.rc-phone) .input {
   min-height: 40px;
 }
 :where(.rc-phone) .chip {
-  min-height: 36px;
+  min-height: var(--rc-tap-min);
 }
 :where(.rc-phone) .toggle::after {
   content: '';
