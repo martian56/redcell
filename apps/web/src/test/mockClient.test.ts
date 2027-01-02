@@ -910,3 +910,48 @@ describe('demo interception rules', () => {
     expect(globex).toEqual([]);
   });
 });
+
+describe('playbooks', () => {
+  it('refuses text without a frontmatter block', async () => {
+    await expect(client.skills.save('No frontmatter', 'Just a body.\n')).rejects.toThrow('422');
+  });
+
+  it('refuses a frontmatter name that differs from the saved name', async () => {
+    const doc = '---\nname: Other name\ndescription: Desc.\n---\n\nBody.\n';
+    await expect(client.skills.save('Expected name', doc)).rejects.toThrow('422');
+  });
+
+  it('refuses a missing description and an empty body', async () => {
+    const noDesc = '---\nname: Missing desc\n---\n\nBody.\n';
+    const emptyBody = '---\nname: Empty body\ndescription: Desc.\n---\n   \n';
+    await expect(client.skills.save('Missing desc', noDesc)).rejects.toThrow('422');
+    await expect(client.skills.save('Empty body', emptyBody)).rejects.toThrow('422');
+  });
+
+  it('overrides a built-in playbook and restores it when removed', async () => {
+    const name = 'SQL injection testing';
+    const original = await client.skills.get(name);
+    expect(original.overridesBuiltin).toBe(false);
+
+    const custom = `---\nname: ${name}\ndescription: Custom SQLi.\n---\n\nCustom steps.\n`;
+    const saved = await client.skills.save(name, custom);
+    expect(saved.overridesBuiltin).toBe(true);
+    expect(saved.body).toBe(custom);
+
+    await client.skills.remove(name);
+    const restored = await client.skills.get(name);
+    expect(restored.overridesBuiltin).toBe(false);
+    expect(restored.body).toBe(original.body);
+  });
+
+  it('leaves a built-in playbook enabled and not customized after toggling off and on', async () => {
+    const name = 'Cross-site scripting testing';
+    const disabled = await client.skills.setEnabled(name, false);
+    expect(disabled.enabled).toBe(false);
+    expect(disabled.customized).toBe(true);
+
+    const reenabled = await client.skills.setEnabled(name, true);
+    expect(reenabled.enabled).toBe(true);
+    expect(reenabled.customized).toBe(false);
+  });
+});
