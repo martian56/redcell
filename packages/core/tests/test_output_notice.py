@@ -152,7 +152,7 @@ async def test_long_foothold_output_is_marked_and_keeps_its_exit_code(monkeypatc
         remote_addr, host = "10.0.0.9:51234", ""
 
     class Foothold:
-        def __init__(self, bus, shell_id):
+        def __init__(self, bus, shell_id, *, shell_type):
             pass
 
         async def run(self, command, *, timeout=30.0):
