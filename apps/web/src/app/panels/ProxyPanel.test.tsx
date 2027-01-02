@@ -86,11 +86,16 @@ describe('ProxyPanel filters', () => {
   it('filters by url text and shows an empty state when nothing matches', async () => {
     renderPanel();
     await screen.findByText('http://localhost:8081/rest/products');
+    expect(within(screen.getByRole('status')).getByText('3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('3 requests')).toHaveClass('sr-only');
     const input = screen.getByLabelText('Filter by URL');
     fireEvent.change(input, { target: { value: 'user' } });
+    expect(within(screen.getByRole('status')).getByText('2 of 3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('2 of 3 requests')).toHaveClass('sr-only');
     expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
+    expect(within(screen.getByRole('status')).getByText('0 of 3')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
   });
 
@@ -105,6 +110,20 @@ describe('ProxyPanel filters', () => {
     pickStatus('No status');
     expect(screen.getByText('http://localhost:8081/rest/user/whoami')).toBeInTheDocument();
     expect(screen.queryByText('http://localhost:8081/rest/user/login')).not.toBeInTheDocument();
+  });
+
+  it('counts the rows left by the status, method and url filters together', async () => {
+    renderPanel();
+    await screen.findByText('http://localhost:8081/rest/products');
+    pickStatus('5xx');
+    expect(within(screen.getByRole('status')).getByText('1 of 3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('1 of 3 requests')).toHaveClass('sr-only');
+
+    fireEvent.change(screen.getByLabelText('Filter by URL'), { target: { value: 'user' } });
+    expect(within(screen.getByRole('status')).getByText('1 of 3')).toHaveAttribute('aria-hidden', 'true');
+
+    pickMethod('GET');
+    expect(within(screen.getByRole('status')).getByText('0 of 3')).toHaveAttribute('aria-hidden', 'true');
   });
 });
 
