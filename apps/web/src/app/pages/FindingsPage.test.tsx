@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -446,4 +446,50 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('keeps the initial default session when polling raises another session findings count', async () => {
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    const origFindings = h.api.findings.list.getMockImplementation();
+    let sessionsData = [
+      { id: 's1', name: 'Alpha', findingsCount: 4 },
+      { id: 's2', name: 'Beta', findingsCount: 1 },
+    ];
+    h.api.sessions.list.mockImplementation(async () => sessionsData);
+    h.api.findings.list.mockImplementation(async () => []);
+
+    function Where() {
+      const { pathname, search } = useLocation();
+      return <div data-testid="where">{pathname + search}</div>;
+    }
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByRole('button', { name: /Session:\s*Alpha/i })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/findings?session=s1'));
+
+      const callsBefore = h.api.sessions.list.mock.calls.length;
+      sessionsData = [
+        { id: 's1', name: 'Alpha', findingsCount: 4 },
+        { id: 's2', name: 'Beta', findingsCount: 10 },
+      ];
+      await act(() => qc.invalidateQueries({ queryKey: ['sessions'] }));
+      await waitFor(() => expect(h.api.sessions.list.mock.calls.length).toBeGreaterThan(callsBefore));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(screen.getByRole('button', { name: /Session:\s*Alpha/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('/findings?session=s1');
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
+      if (origFindings) h.api.findings.list.mockImplementation(origFindings);
+    }
+  });
 });

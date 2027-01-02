@@ -222,3 +222,37 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('keeps the initial default session when polling raises another session findings count', async () => {
+  const [base] = await h.client.sessions.list();
+  let sessionsData = [
+    { ...base!, id: 's-alpha', name: 'Alpha', findingsCount: 4 },
+    { ...base!, id: 's-beta', name: 'Beta', findingsCount: 1 },
+  ];
+  const listSpy = vi.spyOn(h.client.sessions, 'list').mockImplementation(async () => sessionsData);
+
+  const qc = new QueryClient({ mutationCache, defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/reports']}>
+        <ReportsPage />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole('heading', { name: `${base!.client} / Alpha` })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reports?session=s-alpha'));
+
+  const callsBefore = listSpy.mock.calls.length;
+  sessionsData = [
+    { ...base!, id: 's-alpha', name: 'Alpha', findingsCount: 4 },
+    { ...base!, id: 's-beta', name: 'Beta', findingsCount: 10 },
+  ];
+  await qc.invalidateQueries({ queryKey: ['sessions'] });
+  await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(callsBefore));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(screen.getByRole('heading', { name: `${base!.client} / Alpha` })).toBeInTheDocument();
+  expect(screen.getByTestId('where').textContent).toBe('/reports?session=s-alpha');
+});
