@@ -15,7 +15,7 @@ export const apiClient: ApiClient = createApiClient({
 export const apiMode = mode;
 
 // Direct download URL for a stored file. Anchor navigation carries the auth
-// cookie and follows the presigned-URL redirect.
+// cookie and streams the file from the API.
 const apiBase = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1') as string;
 export function fileDownloadUrl(fileId: string): string {
   return `${apiBase}/files/${fileId}`;

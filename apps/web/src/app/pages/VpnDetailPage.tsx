@@ -138,6 +138,7 @@ export function VpnDetailPage() {
           <div className="mt-4 grid gap-1.5 sm:max-w-[320px]">
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Test on</span>
             <Select
+              label="Test on"
               value={serverId}
               onChange={setServerId}
               options={[
