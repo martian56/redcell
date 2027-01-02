@@ -1,6 +1,7 @@
 """Messages sent while a finished run is still answering wait for their turn."""
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +71,9 @@ def chat(monkeypatch):
             c.unanswered.append(msg)
         return msg
 
+    async def hold(s, msg):
+        c.unanswered.append(msg)
+
     async def unanswered(s, rid):
         return c.unanswered[0] if c.unanswered else None
 
@@ -109,6 +113,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(resources.chat_repo, "create", create)
     monkeypatch.setattr(resources.chat_queue, "add", add)
     monkeypatch.setattr(resources.chat_queue, "deliver_next", deliver)
+    monkeypatch.setattr(resources.chat_queue, "hold", hold)
     monkeypatch.setattr(resources.chat_queue, "unanswered", unanswered)
     monkeypatch.setattr(resources.chat_queue, "answered", answered)
     monkeypatch.setattr(resources.chat_queue, "waiting", waiting)
@@ -188,6 +193,33 @@ async def test_a_reply_cut_off_by_a_shutdown_is_given_after_the_restart(chat, mo
     assert chat.log == ["start two", "reply two", "start three", "reply three"]
     await resources.resume_waiting_chats()
     assert not background.pending()
+
+
+async def test_a_reply_that_lost_the_chat_is_stopped_and_given_again(chat, monkeypatch):
+    lost = iter([True])
+
+    @contextlib.asynccontextmanager
+    async def keeping(rid, turn):
+        try:
+            if not next(lost, False):
+                yield
+                return
+            lease = asyncio.timeout(0.05)
+            try:
+                async with lease:
+                    yield
+            except TimeoutError:
+                raise resources.steer.AnsweringLost(rid) from None
+        finally:
+            await chat.end(rid, turn)
+
+    monkeypatch.setattr(resources.steer, "keeping_answering", keeping)
+    await _send("one")
+    await _until(lambda: chat.log == ["start one", "start one"])
+    chat.let_go("one")
+    await asyncio.wait_for(background.drain(), 3)
+    assert chat.log == ["start one", "start one", "reply one"]
+    assert chat.unanswered == [] and chat.holder is None
 
 
 async def test_a_reply_settles_its_message_in_the_same_transaction(monkeypatch):

@@ -34,12 +34,14 @@ class _Redis:
     async def eval(self, script, keys, *args):
         self._check()
         key, token = args[0], args[1]
+        if script == steer._HOLD_UNLESS_TAKEN and key not in self.values:
+            self.values[key] = token
         if self.values.get(key) != token:
             return 0
         if script == steer._CLEAR_IF_SAME:
             del self.values[key]
         else:
-            assert script == steer._EXPIRE_IF_SAME
+            assert script == steer._HOLD_UNLESS_TAKEN
             self.renewed += 1
         return 1
 
@@ -77,6 +79,36 @@ async def test_an_old_turn_does_not_release_a_newer_one(fake):
     await steer.begin_answering(RUN)
     await steer.end_answering(RUN, "someone else")
     assert await steer.answering(RUN)
+
+
+async def test_an_answer_stops_before_the_chat_could_go_to_another(fake, monkeypatch):
+    monkeypatch.setattr(steer, "ANSWER_LOCK_TTL", 0.3)
+    monkeypatch.setattr(steer, "ANSWER_LOCK_MARGIN", 0.1)
+    monkeypatch.setattr(steer, "REDIS_RETRY", 0.01)
+    turn = await steer.begin_answering(RUN)
+    fake.down = True
+    with pytest.raises(steer.AnsweringLost):
+        async with asyncio.timeout(3), steer.keeping_answering(RUN, turn):
+            await asyncio.Event().wait()
+
+
+async def test_an_answer_stops_once_another_has_the_chat(fake):
+    turn = await steer.begin_answering(RUN)
+    fake.values[f"answering:{RUN}"] = "someone else"
+    with pytest.raises(steer.AnsweringLost):
+        async with asyncio.timeout(3), steer.keeping_answering(RUN, turn):
+            await asyncio.Event().wait()
+    assert fake.values[f"answering:{RUN}"] == "someone else"
+
+
+async def test_an_answer_begun_without_redis_takes_the_chat_once_redis_is_back(fake, monkeypatch):
+    monkeypatch.setattr(steer, "REDIS_RETRY", 0.01)
+    fake.down = True
+    turn = await steer.begin_answering(RUN)
+    async with steer.keeping_answering(RUN, turn):
+        fake.down = False
+        await asyncio.sleep(0.1)
+        assert await steer.begin_answering(RUN) is None
 
 
 async def test_messages_are_still_answered_without_redis(fake):

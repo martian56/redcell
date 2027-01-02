@@ -1152,7 +1152,7 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                 return chat_queue.as_message(waiting)
         schema, reply = await _send_now(s, run, body, att_dicts, playbooks, answering, live)
         if reply is not None:
-            background.spawn(_in_turn(rid, turn, reply) if turn else reply)
+            background.spawn(_in_turn(rid, turn, reply, schema.id) if turn else reply)
             turn = None
         return schema
     finally:
@@ -1176,6 +1176,8 @@ async def _send_now(s: AsyncSession, run, body: ChatSendInput, att_dicts: list[d
                                              priority=body.priority, playbooks=playbooks,
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
+    if not awaiting and not queued:
+        await chat_queue.hold(s, msg)
     await s.commit()
     answered = awaiting and await steer.clear_awaiting_if(rid, answering)
     channel = chat_channel(rid)
@@ -1260,9 +1262,19 @@ QUEUE_POLL = 0.5
 QUEUE_RETRY = 5
 
 
-async def _in_turn(rid: str, turn: str, reply) -> None:
-    async with steer.keeping_answering(rid, turn):
-        await reply
+async def _in_turn(rid: str, turn: str, reply, message_id: str) -> None:
+    try:
+        async with steer.keeping_answering(rid, turn):
+            await reply
+            await _settle(message_id)
+    except steer.AnsweringLost:
+        get_logger("api.chat").warning("lost the chat of run %s during a reply, which will be given again", rid)
+        await _answer_waiting(rid)
+
+
+async def _settle(message_id: str) -> None:
+    async with session_scope() as s:
+        await chat_queue.answered(s, message_id)
 
 
 async def _answer_next(rid: str) -> bool:
@@ -1281,8 +1293,7 @@ async def _answer_next(rid: str) -> bool:
             get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
     await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
                        playbooks=msg.playbooks, message_id=msg.id)
-    async with session_scope() as s:
-        await chat_queue.answered(s, msg.id)
+    await _settle(msg.id)
     return True
 
 

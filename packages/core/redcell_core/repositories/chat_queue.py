@@ -92,6 +92,13 @@ async def deliver_next(s: AsyncSession, run_id: str, to_run: str | None = None, 
     return msg
 
 
+async def hold(s: AsyncSession, msg: ChatMessage) -> None:
+    """Count a message sent straight to the chat as unanswered until `answered` is called."""
+    s.add(QueuedMessage(id=msg.id, run_id=msg.run_id, text=msg.text, attachments=msg.attachments,
+                        priority=msg.priority, playbooks=msg.playbooks, ts=msg.ts, delivered=True))
+    await s.flush()
+
+
 async def unanswered(s: AsyncSession, run_id: str) -> QueuedMessage | None:
     """The oldest delivered message whose reply was cut off."""
     stmt = (select(QueuedMessage).where(QueuedMessage.run_id == run_id, QueuedMessage.delivered)

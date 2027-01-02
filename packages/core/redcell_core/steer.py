@@ -532,6 +532,13 @@ async def compacting(run_id: str) -> bool:
 
 ANSWER_LOCK_TTL = 60
 ANSWER_LOCK_RENEW = 20
+ANSWER_LOCK_MARGIN = 10
+_HOLD_UNLESS_TAKEN = """
+local holder = redis.call('get', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('set', KEYS[1], ARGV[1], 'ex', ARGV[2])
+return 1
+"""
 
 
 def _answering_key(run_id: str) -> str:
@@ -571,21 +578,20 @@ async def answering(run_id: str) -> bool:
         return False
 
 
+class AnsweringLost(Exception):
+    """The chat could not be kept, so the answer that held it was stopped."""
+
+
 @contextlib.asynccontextmanager
 async def keeping_answering(run_id: str, token: str) -> AsyncIterator[None]:
-    """Hold the chat taken with `begin_answering` while the block runs, then let it go."""
-    async def renew() -> None:
-        while True:
-            await asyncio.sleep(ANSWER_LOCK_RENEW)
-            with contextlib.suppress(Exception):
-                await _r.eval(_EXPIRE_IF_SAME, 1, _answering_key(run_id), token, ANSWER_LOCK_TTL)
-
-    task = asyncio.create_task(renew())
+    """Hold the chat taken with `begin_answering` while the block runs, then let it go. The block is cancelled and
+    AnsweringLost raised when someone else has the chat, or before they could because Redis did not renew it.
+    A chat nobody holds is taken again, which also covers a token Redis never recorded."""
     try:
-        yield
+        async with _keeping(_answering_key(run_id), token, AnsweringLost(run_id), ttl=ANSWER_LOCK_TTL,
+                            every=ANSWER_LOCK_RENEW, margin=ANSWER_LOCK_MARGIN, renewal=_HOLD_UNLESS_TAKEN):
+            yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
         await end_answering(run_id, token)
 
 
@@ -694,22 +700,23 @@ async def acquire_planning(run_id: str) -> str | None:
 
 
 @contextlib.asynccontextmanager
-async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
-    """Renew the planning lock while the block runs. The block is cancelled and PlanningLockLost raised when
-    someone else has the lock, or before it can expire because Redis did not renew it."""
+async def _keeping(key: str, token: str, lost: Exception, *, ttl: float, every: float, margin: float,
+                   renewal: str) -> AsyncIterator[None]:
+    """Renew a lock while the block runs. The block is cancelled and `lost` raised when someone else has the lock,
+    or before it can expire because Redis did not renew it."""
     clock = asyncio.get_running_loop().time
-    lease_time = PLANNING_LOCK_TTL - PLANNING_LOCK_MARGIN
+    lease_time = ttl - margin
 
     async def renew(lease: asyncio.Timeout) -> None:
-        delay = PLANNING_LOCK_RENEW
+        delay = every
         while True:
             await asyncio.sleep(delay)
             asked = clock()
             try:
                 async with asyncio.timeout(REDIS_ANSWER):
-                    kept = await _r.eval(_EXPIRE_IF_SAME, 1, _planning_lock_key(run_id), token, PLANNING_LOCK_TTL)
+                    kept = await _r.eval(renewal, 1, key, token, ttl)
             except Exception as exc:
-                get_logger("steer").warning("could not renew the planning lock of run %s: %s", run_id, exc)
+                get_logger("steer").warning("could not renew %s: %s", key, exc)
                 delay = REDIS_RETRY
                 continue
             if lease.expired():
@@ -718,7 +725,7 @@ async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
                 lease.reschedule(clock())
                 return
             lease.reschedule(asked + lease_time)
-            delay = PLANNING_LOCK_RENEW
+            delay = every
 
     lease = asyncio.timeout(lease_time)
     try:
@@ -731,8 +738,17 @@ async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
                 await asyncio.gather(task, return_exceptions=True)
     except TimeoutError as exc:
         if lease.expired():
-            raise PlanningLockLost(run_id) from exc
+            raise lost from exc
         raise
+
+
+@contextlib.asynccontextmanager
+async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
+    """Renew the planning lock while the block runs. The block is cancelled and PlanningLockLost raised when
+    someone else has the lock, or before it can expire because Redis did not renew it."""
+    async with _keeping(_planning_lock_key(run_id), token, PlanningLockLost(run_id), ttl=PLANNING_LOCK_TTL,
+                        every=PLANNING_LOCK_RENEW, margin=PLANNING_LOCK_MARGIN, renewal=_EXPIRE_IF_SAME):
+        yield
 
 
 async def release_planning(run_id: str, token: str) -> None:
