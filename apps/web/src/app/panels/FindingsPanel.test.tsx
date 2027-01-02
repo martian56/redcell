@@ -218,4 +218,53 @@ describe('FindingsPanel', () => {
     fireEvent.click(within(screen.getByRole('listbox')).getByText('Most severe first'));
     expect(rowIds()).toEqual(['f-crit', 'f-high-top', 'f-high-low', 'f-info']);
   });
+
+  it('shows remediation below description with line breaks kept when expanded', async () => {
+    const base = createMockClient();
+    const remediation = 'Use parameterized queries.\nRotate exposed credentials.';
+    h.client = {
+      ...base,
+      findings: {
+        ...base.findings,
+        list: async () => [
+          {
+            id: 'f-rem',
+            sessionId: 'ses-acme',
+            title: 'SQL injection',
+            severity: 'high',
+            cvss: 8.2,
+            location: '/search',
+            status: 'candidate',
+            description: 'Input is concatenated into SQL.',
+            remediation,
+            createdAt: '2026-12-03T00:00:00Z',
+          },
+          {
+            id: 'f-norem',
+            sessionId: 'ses-acme',
+            title: 'Banner disclosure',
+            severity: 'low',
+            cvss: 2.0,
+            location: '/',
+            status: 'candidate',
+            description: 'Server header is visible.',
+            createdAt: '2026-12-02T00:00:00Z',
+          },
+        ],
+      },
+    };
+    show();
+    fireEvent.click(await screen.findByText('f-rem'));
+    const heading = await screen.findByText('Remediation');
+    expect(heading).toBeInTheDocument();
+    const descHeading = screen.getByText('Description');
+    expect(descHeading.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const text = heading.nextElementSibling as HTMLElement;
+    expect(text.textContent).toBe(remediation);
+    expect(text).toHaveClass('whitespace-pre-wrap');
+
+    fireEvent.click(screen.getByText('f-norem'));
+    expect(await screen.findByText('Server header is visible.')).toBeInTheDocument();
+    expect(screen.queryByText('Remediation')).not.toBeInTheDocument();
+  });
 });
