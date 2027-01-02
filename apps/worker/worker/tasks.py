@@ -29,7 +29,8 @@ _VERDICT = re.compile(
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\b", re.I)
 _HEDGE = re.compile(
     r"\b(?:whether|unclear|unknown|unsure|uncertain|if|maybe|might|could|perhaps|likely|unlikely|probably|possibly"
-    r"|presumably|appears?|seems?|may\s+(?:be|have|not|still|now|also|well|already|or|\w+ly))\b",
+    r"|presumably|appears?|seems?"
+    r"|(?<!the )(?<!in )(?<!of )(?<!by )(?<!since )(?<!last )may(?!\s+(?:\d|release|update|patch)))\b",
     re.I,
 )
 _DIRECT_NEGATION = re.compile(
@@ -37,13 +38,15 @@ _DIRECT_NEGATION = re.compile(
 _CANNOT = r"(?:cannot|can not|can['\u2019]?t|could not|couldn['\u2019]?t|unable to|not able to)[ \t]+"
 _DISCLAIMER = re.compile(
     r"[ \t]+(?:is|was|remains)[ \t]+(?:not|un\w+)\b"
+    r"|[ \t,]+(?:but[ \t]+)?(?:only[ \t]+)?(?:if|unless|assuming|provided)\b"
     r"|[ \t,;:()\u2013\u2014-]*(?:(?:but|though|although|because|since|as|and)[ \t]+)*(?:"
     r"(?:(?:it|this|that|which)[ \t]+)?(?:(?:is|was)[ \t]+)?(?:" + _CANNOT + r"be[ \t]+(?:\w+ly[ \t]+)?"
     r"(?:confirmed|verified|determined|established|proven|sure)"
     r"|not[ \t]+(?:\w+ly[ \t]+)?(?:confirmed|verified|certain|sure)|unconfirmed|unverified)\b"
     r"|(?:i|we)[ \t]+(?:am[ \t]+|are[ \t]+)?(?:" + _CANNOT + r"|not[ \t]+)(?:\w+ly[ \t]+)?"
     r"(?:confirm|verify|determine|establish|claim|prove|conclude|assess|say|tell|be sure|sure|certain)\b"
-    r"|" + _CANNOT + r"(?:confirm|verify|determine|establish|prove|say|tell)(?:[ \t]+(?:it|this|that|whether)\b|[ \t]*(?:[.,;)]|$)))",
+    r"|" + _CANNOT + r"(?:confirm|verify|determine|establish|prove|say|tell)(?:[ \t]+(?:it|this|that|whether"
+    r"|the[ \t]+(?:fix|patch|verdict|result|status|finding|issue|vulnerability))\b|[ \t]*(?:[.,;)]|$)))",
     re.I | re.M,
 )
 _JSON_LEAD = re.compile(r"\A[\s*_`:]*(?:json\s*(?=\{))?", re.I)
@@ -77,7 +80,7 @@ def _verdict(reply: str) -> str:
     lowered = {str(k).lower(): v for k, v in data.items()}
     for key in _JSON_VERDICT_KEYS:
         value = lowered.get(key)
-        if isinstance(value, str) and (key == "verdict" or _VERDICT.search(value)):
+        if isinstance(value, str) and (key == "verdict" or _VERDICT.search(re.sub(r"[*_`]", "", value))):
             return _text_verdict(value)
     return _text_verdict(candidate[end:])
 
