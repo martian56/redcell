@@ -14,6 +14,7 @@ describe('applyStoredTheme', () => {
     applyStoredTheme();
     expect(theme()).toBe('dark');
     localStorage.setItem('rc-theme', 'blue');
+    document.documentElement.setAttribute('data-theme', 'light');
     applyStoredTheme();
     expect(theme()).toBe('dark');
   });
