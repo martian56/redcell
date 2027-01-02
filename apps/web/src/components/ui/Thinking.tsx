@@ -71,7 +71,11 @@ export function Thinking({
   detail?: string;
   className?: string;
 }) {
-  const [variant] = useState(() => pickThinkingVariant(lastVariant));
+  const [shown, setShown] = useState(() => ({ label, variant: pickThinkingVariant(lastVariant) }));
+  if (shown.label !== label) {
+    setShown({ label, variant: pickThinkingVariant(shown.variant) });
+  }
+  const variant = shown.variant;
   useEffect(() => {
     lastVariant = variant;
   }, [variant]);

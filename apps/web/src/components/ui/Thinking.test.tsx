@@ -22,6 +22,17 @@ describe('Thinking', () => {
     expect(screen.getByText('nmap -sV')).toBeTruthy();
   });
 
+  it('shows a different mark when the row moves on to another step', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const { rerender } = render(<Thinking label="Thinking" />);
+    const first = markClass();
+    rerender(<Thinking label="Running" detail="nmap" />);
+    const second = markClass();
+    expect(second).not.toBe(first);
+    rerender(<Thinking label="Running" detail="curl" />);
+    expect(markClass()).toBe(second);
+  });
+
   it('shows a different mark the next time a row appears', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const { unmount } = render(<Thinking />);
